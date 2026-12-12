@@ -9,12 +9,13 @@ import {
 } from '../lib/config.js';
 import {
   isOrchestratorModel,
+  loadAgyCatalogModels,
   PolicyError,
   quotaPoolOf,
   resolveSpawnPolicy,
   validateConfig,
 } from '../lib/policy.js';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -296,6 +297,48 @@ test('validateConfig rejects tampered configs and ensureHubInitialized/saveConfi
     const saved = await saveConfig({ config: nextCfg, dshHome: tmp });
     assert.equal(saved.limits.maxConcurrentTotal, 3);
     assert.equal((await loadConfig({ dshHome: tmp })).limits.maxConcurrentTotal, 3);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('loadAgyCatalogModels dynamically discovers new Antigravity models and enforces orchestrator effort ban', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-cat-'));
+  try {
+    assert.deepEqual(await loadAgyCatalogModels(tmp), []);
+
+    mkdirSync(path.join(tmp, 'agy-link'), { recursive: true });
+    writeFileSync(
+      path.join(tmp, 'agy-link', 'model-catalog.json'),
+      JSON.stringify({
+        version: 1,
+        current: {
+          models: [
+            { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+            { id: 'gemini-5-helium', name: 'Gemini 5 Helium', efforts: ['low', 'high'] },
+            { id: 'claude-sonnet-6', name: 'Claude Sonnet 6', efforts: ['low', 'medium', 'high'] },
+            { id: 'gemini-pro-orchestrator-next', name: 'Orchestrator Next', efforts: null },
+            { id: 'unknown-vendor-model', name: 'Unknown', efforts: ['low'] },
+          ],
+        },
+      }),
+      'utf8',
+    );
+
+    const discovered = await loadAgyCatalogModels(tmp);
+    assert.equal(discovered.length, 4);
+    const helium = discovered.find((m) => m.full === 'antigravity/gemini-5-helium');
+    assert.equal(helium?.pool, 'gemini');
+    assert.deepEqual(helium?.efforts, ['low', 'high']);
+    assert.equal(helium?.live, true);
+
+    const claude6 = discovered.find((m) => m.full === 'antigravity/claude-sonnet-6');
+    assert.equal(claude6?.pool, 'claude');
+
+    const orchNext = discovered.find((m) => m.full === 'antigravity/gemini-pro-orchestrator-next');
+    assert.equal(orchNext?.orchestrator, true);
+    assert.equal(orchNext?.efforts, null);
+    assert.equal(orchNext?.defaultEffort, null);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

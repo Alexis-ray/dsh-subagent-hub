@@ -22,9 +22,10 @@ DSH 统一角色子代理编排中心（适配 `DSH NEXT 2.0.24-next` / `@deepse
 4. **Lead-only 5 工具 & 设置页 UI**：
    - 指挥工具：`spawn_subagent`、`list_subagents`、`send_subagent`、`wait_subagent`、`stop_subagent`（仅根 Lead 可见）；
    - 设置页 **「子代理编排」** 分栏：角色默认模型/策略编辑（热生效）、全局跨池 Fallback 与双禁区面板、子代理实时模型监视器与手动改模。
-5. **M4 分层约束**：
+5. **M4 分层约束 & 动态模型目录**：
    - L2 硬只读（`toolFilter` + `sandboxMode`）仅作用于 API provider（如 `opencode-go`），完整保留 `antigravity` 原生能力；
-   - L3 `agent/request` 瀑布流守门兜底拦截任何伪造的双禁区子代理请求。
+   - L3 `agent/request` 瀑布流守门兜底拦截任何伪造的双禁区子代理请求；
+   - 动态融合 `ctx.llm` 与 `~/.dsh/agy-link/model-catalog.json` 实时发现新模型（静态 `KNOWN_MODEL_CATALOG` 仅作离线兜底）。
 
 ## 本地挂载与一键回滚（Desktop Profile）
 

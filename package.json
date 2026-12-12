@@ -1,6 +1,6 @@
 {
   "name": "dsh-subagent-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Flexible role-based subagent hub for DSH with allowlist/guardrails, cross-pool bounded fallback, and live settings UI.",
   "type": "module",
   "license": "MIT",
