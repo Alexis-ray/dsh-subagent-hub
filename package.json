@@ -5,12 +5,24 @@
   "type": "module",
   "license": "MIT",
   "main": "./lib/index.js",
+  "bin": {
+    "dsh-subagent-lint": "./bin/lint-roles.mjs",
+    "dsh-subagent-verify": "./bin/e2e-verify.mjs"
+  },
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
+  "files": [
+    "lib",
+    "defaults",
+    "bin",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
