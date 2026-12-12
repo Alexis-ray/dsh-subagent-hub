@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  cloneDefaultConfig,
+  DEFAULT_CONFIG,
+  ensureHubInitialized,
+  loadConfig,
+  saveConfig,
+} from '../lib/config.js';
+import {
+  isOrchestratorModel,
+  PolicyError,
+  quotaPoolOf,
+  resolveSpawnPolicy,
+  validateConfig,
+} from '../lib/policy.js';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const writerRole = { id: 'writer', mode: 'write', forbidDs: true, valid: true };
+const implementerRole = { id: 'implementer', mode: 'write', forbidDs: false, valid: true };
+const brokenRole = { id: 'broken', mode: 'read-only', forbidDs: false, valid: false, errors: ['bad yaml'] };
+
+test('DEFAULT_CONFIG has 6 roles with null defaultModel and enforces allowlist/banlist', () => {
+  const roleIds = Object.keys(DEFAULT_CONFIG.roles);
+  assert.deepEqual(roleIds, ['explorer', 'implementer', 'verifier', 'reviewer', 'architect', 'writer']);
+  for (const id of roleIds) {
+    assert.equal(DEFAULT_CONFIG.roles[id].defaultModel, null);
+    assert.equal(DEFAULT_CONFIG.roles[id].defaultEffort, null);
+    assert.equal(DEFAULT_CONFIG.roles[id].selectionPolicy, 'lead-preferred');
+  }
+  assert.equal(DEFAULT_CONFIG.roles.architect.forbidDs, true);
+  assert.equal(DEFAULT_CONFIG.roles.writer.forbidDs, true);
+  assert.deepEqual(DEFAULT_CONFIG.allowedProviders, ['opencode-go', 'antigravity']);
+  assert.deepEqual(DEFAULT_CONFIG.forbiddenProviders, ['deepseek-official', 'lacanien-gpt']);
+  assert.ok(validateConfig(cloneDefaultConfig()));
+});
+
+test('quotaPoolOf and isOrchestratorModel classify providers and orchestrator variants accurately', () => {
+  assert.equal(quotaPoolOf('opencode-go', 'deepseek-v4.1-flash'), 'deepseek');
+  assert.equal(quotaPoolOf('antigravity', 'gemini-4-neon'), 'gemini');
+  assert.equal(quotaPoolOf('antigravity', 'gemini-pro-orchestrator-neon'), 'gemini');
+  assert.equal(quotaPoolOf('antigravity', 'claude-opus-5-5'), 'claude');
+  assert.equal(quotaPoolOf('lacanien-gpt', 'gpt-6.2-astra'), 'unknown');
+
+  assert.equal(isOrchestratorModel('gemini-pro-orchestrator'), true);
+  assert.equal(isOrchestratorModel('gemini-pro-orchestrator-neon'), true);
+  assert.equal(isOrchestratorModel('gemini-pro-orchestrator-argon'), true);
+  assert.equal(isOrchestratorModel('gemini-4-neon'), false);
+});
+
+test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool fallback, and orchestrator effort ban', async () => {
+  const config = cloneDefaultConfig();
+
+  // 1. Double banlist hard rejections
+  for (const forbidden of ['deepseek-official/deepseek-flash', 'lacanien-gpt/gpt-6.2-astra', 'lacanien-gpt/gpt-6.2-sol']) {
+    await assert.rejects(
+      () => resolveSpawnPolicy({ role: implementerRole, request: { model: forbidden }, config }),
+      (err) => err instanceof PolicyError && err.code === 'FORBIDDEN_PROVIDER',
+    );
+  }
+
+  // Banlist inside fallbackChain
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: {
+        model: 'antigravity/gemini-4-neon',
+        fallbackChain: ['lacanien-gpt/gpt-6.2-astra'],
+      },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'FORBIDDEN_PROVIDER',
+  );
+
+  // Unknown provider outside allowlist
+  await assert.rejects(
+    () => resolveSpawnPolicy({ role: implementerRole, request: { model: 'openai/gpt-5' }, config }),
+    (err) => err instanceof PolicyError && err.code === 'PROVIDER_NOT_ALLOWED',
+  );
+
+  // 2. Text writing forbidDs guard (role-level and taskKind-level)
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: writerRole,
+      request: { model: 'opencode-go/deepseek-v4.1-flash' },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'DS_FORBIDDEN_FOR_TEXT',
+  );
+
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: { model: 'opencode-go/deepseek-v4.1-flash', taskKind: 'text' },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'DS_FORBIDDEN_FOR_TEXT',
+  );
+
+  // Writer starting on Gemini -> empty fallbackChain [] (0 switches)
+  const writerGemini = await resolveSpawnPolicy({
+    role: writerRole,
+    request: { model: 'antigravity/gemini-4-hydrogen', effort: 'medium' },
+    config,
+  });
+  assert.equal(writerGemini.fullModel, 'antigravity/gemini-4-hydrogen');
+  assert.equal(writerGemini.forbidDs, true);
+  assert.deepEqual(writerGemini.fallbackChain, []);
+
+  // Writer starting on Claude -> Gemini only (1 switch, never ds)
+  const writerClaude = await resolveSpawnPolicy({
+    role: writerRole,
+    request: { model: 'antigravity/claude-opus-5-5', effort: 'high' },
+    config,
+  });
+  assert.deepEqual(writerClaude.fallbackChain.map((c) => c.full), ['antigravity/gemini-4-neon']);
+
+  // Code starting on Claude -> Gemini -> ds (2 switches)
+  const codeClaude = await resolveSpawnPolicy({
+    role: implementerRole,
+    request: { model: 'antigravity/claude-sonnet-5-5' },
+    config,
+  });
+  assert.deepEqual(codeClaude.fallbackChain.map((c) => c.full), [
+    'antigravity/gemini-4-neon',
+    'opencode-go/deepseek-v4.1-flash',
+  ]);
+
+  // 3. Same-pool fallback hard rejection
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: {
+        model: 'antigravity/gemini-4-neon',
+        fallbackChain: ['antigravity/gemini-4-hydrogen'],
+      },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'SAME_POOL_FALLBACK',
+  );
+
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: {
+        model: 'antigravity/claude-opus-5-5',
+        fallbackChain: ['antigravity/claude-sonnet-5-5'],
+      },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'SAME_POOL_FALLBACK',
+  );
+
+  // Wrong progression order (deepseek -> gemini)
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: {
+        model: 'opencode-go/deepseek-v4.1-flash',
+        fallbackChain: ['antigravity/gemini-4-neon'],
+      },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'INVALID_FALLBACK_CHAIN',
+  );
+
+  // 4. Orchestrator effort guard
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: { model: 'antigravity/gemini-pro-orchestrator-neon', effort: 'high' },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'EFFORT_NOT_SUPPORTED',
+  );
+
+  const orchOk = await resolveSpawnPolicy({
+    role: implementerRole,
+    request: { model: 'antigravity/gemini-pro-orchestrator-neon' },
+    config,
+  });
+  assert.equal(orchOk.effort, undefined);
+
+  // 5. Missing model & invalid/missing role
+  await assert.rejects(
+    () => resolveSpawnPolicy({ role: implementerRole, request: {}, config }),
+    (err) => err instanceof PolicyError && err.code === 'MODEL_REQUIRED',
+  );
+  await assert.rejects(
+    () => resolveSpawnPolicy({ role: null, request: { role: 'ghost', model: 'opencode-go/deepseek-v4.1-flash' }, config }),
+    (err) => err instanceof PolicyError && err.code === 'ROLE_NOT_FOUND',
+  );
+  await assert.rejects(
+    () => resolveSpawnPolicy({ role: brokenRole, request: { model: 'opencode-go/deepseek-v4.1-flash' }, config }),
+    (err) => err instanceof PolicyError && err.code === 'ROLE_INVALID',
+  );
+});
+
+test('selectionPolicy arbitration and llm.resolveCallConfig preflight behave deterministically', async () => {
+  const lockedConfig = cloneDefaultConfig();
+  lockedConfig.roles.implementer = {
+    defaultModel: 'opencode-go/deepseek-v4.1-flash',
+    defaultEffort: 'max',
+    selectionPolicy: 'locked',
+    forbidDs: false,
+    fallbackChain: null,
+  };
+
+  const lockedResolved = await resolveSpawnPolicy({
+    role: implementerRole,
+    request: { model: 'antigravity/gemini-4-neon', effort: 'low' },
+    config: lockedConfig,
+  });
+  assert.equal(lockedResolved.fullModel, 'opencode-go/deepseek-v4.1-flash');
+  assert.equal(lockedResolved.effort, 'max');
+
+  const fallbackConfig = cloneDefaultConfig();
+  fallbackConfig.roles.implementer = {
+    defaultModel: 'opencode-go/deepseek-v4.1-flash',
+    defaultEffort: 'max',
+    selectionPolicy: 'role-default-fallback',
+    forbidDs: false,
+    fallbackChain: null,
+  };
+
+  // Without overrideReason -> stays on role default
+  const noOverride = await resolveSpawnPolicy({
+    role: implementerRole,
+    request: { model: 'antigravity/gemini-4-neon' },
+    config: fallbackConfig,
+  });
+  assert.equal(noOverride.fullModel, 'opencode-go/deepseek-v4.1-flash');
+
+  // With overrideReason -> uses Lead choice
+  const withOverride = await resolveSpawnPolicy({
+    role: implementerRole,
+    request: { model: 'antigravity/gemini-4-neon', overrideReason: 'complex refactor' },
+    config: fallbackConfig,
+  });
+  assert.equal(withOverride.fullModel, 'antigravity/gemini-4-neon');
+
+  // Preflight unavailable model
+  const mockLlm = {
+    async resolveCallConfig(cfg) {
+      if (cfg.model === 'gemini-4-neon') {
+        throw new Error('model not found');
+      }
+      return cfg;
+    },
+  };
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: { model: 'antigravity/gemini-4-neon' },
+      config: cloneDefaultConfig(),
+      llm: mockLlm,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'MODEL_UNAVAILABLE',
+  );
+});
+
+test('validateConfig rejects tampered configs and ensureHubInitialized/saveConfig preserve UTF-8 without BOM', async () => {
+  const badConfig1 = cloneDefaultConfig();
+  badConfig1.roles.writer.defaultModel = 'opencode-go/deepseek-v4.1-flash';
+  assert.throws(() => validateConfig(badConfig1), (e) => e.code === 'DS_FORBIDDEN_FOR_TEXT');
+
+  const badConfig2 = cloneDefaultConfig();
+  badConfig2.defaultFallbacks.gemini = [{ model: 'antigravity/gemini-4-hydrogen' }];
+  assert.throws(() => validateConfig(badConfig2), (e) => e.code === 'SAME_POOL_FALLBACK');
+
+  const badConfig3 = cloneDefaultConfig();
+  badConfig3.forbiddenProviders = ['deepseek-official'];
+  assert.throws(() => validateConfig(badConfig3), (e) => e.code === 'FORBIDDEN_PROVIDER');
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-cfg-'));
+  try {
+    const init1 = await ensureHubInitialized({ dshHome: tmp });
+    assert.equal(init1.createdConfig, true);
+    assert.equal(init1.copiedRoles.length, 6);
+
+    const cfgBuf = readFileSync(init1.configPath);
+    assert.equal(cfgBuf[0] === 0xEF && cfgBuf[1] === 0xBB && cfgBuf[2] === 0xBF, false);
+
+    // Customizing a role file must not be overwritten on subsequent initialization
+    const writerPath = path.join(init1.rolesDir, 'writer.md');
+    writeFileSync(writerPath, readFileSync(writerPath, 'utf8') + '\n<!-- custom -->\n', 'utf8');
+    const init2 = await ensureHubInitialized({ dshHome: tmp });
+    assert.equal(init2.createdConfig, false);
+    assert.equal(init2.copiedRoles.length, 0);
+    assert.match(readFileSync(writerPath, 'utf8'), /<!-- custom -->/);
+
+    const nextCfg = await loadConfig({ dshHome: tmp });
+    nextCfg.limits.maxConcurrentTotal = 3;
+    const saved = await saveConfig({ config: nextCfg, dshHome: tmp });
+    assert.equal(saved.limits.maxConcurrentTotal, 3);
+    assert.equal((await loadConfig({ dshHome: tmp })).limits.maxConcurrentTotal, 3);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
