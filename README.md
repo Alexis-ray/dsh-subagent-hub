@@ -18,7 +18,7 @@ DSH 统一角色子代理编排中心（适配 `DSH NEXT 2.0.24-next` / `@deepse
 3. **跨池有界 Handoff Fallback**：
    - 严禁同配额池互兜（绝不 Gemini 兜 Gemini 或 Claude 兜 Claude）；
    - 仅允许按 `Claude → Gemini → ds` 跨池顺次接力（文本起手 Gemini 链为空 `[]`），接力前读取子会话 JSONL/`.jsonl.zstd` 彻底剥离 `thinking` / `reasoning` 块防回放崩溃；
-   - `stop_subagent` 立即取消后续兜底；`wait_subagent` 在 `handing_off` 期间透明等待接力收敛。
+   - `stop_subagent` 立即取消后续兜底；`wait_subagent` 默认仅返回状态快照、不阻塞主对话，显式 `block: true` 才等待（上限 60s，`handing_off` 期间透明等待接力收敛）。
 4. **Lead-only 5 工具 & 设置页 UI**：
    - 指挥工具：`spawn_subagent`、`list_subagents`、`send_subagent`、`wait_subagent`、`stop_subagent`（仅根 Lead 可见）；
    - 自动向根 Lead 注入派工引导提示词（`subagent-hub:lead-guidance`），子代理不注入递归派工提示；

@@ -164,11 +164,18 @@ test('Lead-only tools visibility, flat startActivation with [role · model] labe
       model: 'deepseek-v4.1-flash',
     });
 
-    // wait_subagent resolves when child finishes
-    const waited = await h.registeredTools.get('wait_subagent').def.execute({ names: ['impl-a'] }, { agent: leadAgent });
+    // wait_subagent with block:true resolves when child finishes
+    const waited = await h.registeredTools.get('wait_subagent').def.execute({ names: ['impl-a'], block: true }, { agent: leadAgent });
+    assert.equal(waited.waited, true);
     assert.equal(waited.timedOut, false);
     assert.equal(waited.members[0].status, 'completed');
     assert.equal(waited.members[0].outputText, 'Done!');
+
+    // Default wait_subagent is a non-blocking snapshot even while the child is active
+    const snapshotOnly = await h.registeredTools.get('wait_subagent').def.execute({ names: ['impl-a'] }, { agent: leadAgent });
+    assert.equal(snapshotOnly.waited, false);
+    assert.equal(snapshotOnly.timedOut, false);
+    assert.equal(snapshotOnly.members[0].status, 'completed');
 
     // list_subagents excludes double-banlist models
     const listed = await h.registeredTools.get('list_subagents').def.execute({ includeModels: true }, { agent: leadAgent });
@@ -238,6 +245,7 @@ test('Cross-pool bounded Handoff Fallback: Claude->Gemini->ds max 2 switches, te
     const waitedChain = await h.registeredTools.get('wait_subagent').def.execute({
       names: ['chain-test'],
       timeoutMs: 5000,
+      block: true,
     }, { agent: leadAgent });
 
     assert.equal(waitedChain.timedOut, false);
@@ -272,6 +280,7 @@ test('Cross-pool bounded Handoff Fallback: Claude->Gemini->ds max 2 switches, te
     const waitedWriter = await h.registeredTools.get('wait_subagent').def.execute({
       names: ['writer-gemini'],
       timeoutMs: 5000,
+      block: true,
     }, { agent: leadAgent });
     assert.equal(waitedWriter.members[0].status, 'failed');
     assert.equal(waitedWriter.members[0].routeHistory.length, 0);
@@ -291,6 +300,59 @@ test('Cross-pool bounded Handoff Fallback: Claude->Gemini->ds max 2 switches, te
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(h.activations.length, countBeforeStop + 1);
 
+    dispose();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('wait_subagent is non-blocking by default and only blocks with block:true', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-rt-wait-'));
+  try {
+    let childDef = null;
+    const startImpl = (spec) => {
+      childDef = deferred();
+      spec._deferred = childDef;
+      return {
+        childId: spec.childId,
+        name: spec.name,
+        result: childDef.promise,
+        dispose: async () => {},
+      };
+    };
+
+    const h = createMemoryHarness({ dshHome: tmp, startImpl });
+    const dispose = await apply(h.ctx, { dshHome: tmp });
+    const leadAgent = { id: 'lead-1', session: { header: { delegationDepth: 0 } }, options: {} };
+    const spawnTool = h.registeredTools.get('spawn_subagent').def;
+    const waitTool = h.registeredTools.get('wait_subagent').def;
+
+    const res = await spawnTool.execute({
+      role: 'explorer',
+      task: 'Long-running exploration',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      name: 'long-task',
+    }, { agent: leadAgent });
+
+    // Default: immediate snapshot, no blocking even with a large timeoutMs
+    const t0 = Date.now();
+    const snapshot = await waitTool.execute({ names: [res.name], timeoutMs: 30000 }, { agent: leadAgent });
+    const elapsed = Date.now() - t0;
+    assert.equal(snapshot.waited, false);
+    assert.equal(snapshot.timedOut, false);
+    assert.equal(snapshot.members[0].status, 'active');
+    assert.ok(elapsed < 1000, `default wait should return immediately, took ${elapsed}ms`);
+
+    // Explicit block:true still blocks (short timeout for test speed)
+    const t1 = Date.now();
+    const blocked = await waitTool.execute({ names: [res.name], timeoutMs: 50, block: true }, { agent: leadAgent });
+    const blockedElapsed = Date.now() - t1;
+    assert.equal(blocked.waited, true);
+    assert.equal(blocked.timedOut, true);
+    assert.ok(blockedElapsed >= 40 && blockedElapsed < 2000, `blocking wait should honor short timeout, took ${blockedElapsed}ms`);
+
+    childDef.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] });
+    await new Promise((r) => setTimeout(r, 10));
     dispose();
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -331,7 +393,7 @@ test('No cumulative maxMembers cap (>32 sequential spawns succeed), while concur
         task: `Sequential task #${i}`,
         model: 'opencode-go/deepseek-v4.1-flash',
       }, { agent: leadAgent });
-      await waitTool.execute({ names: [res.name], timeoutMs: 2000 }, { agent: leadAgent });
+      await waitTool.execute({ names: [res.name], timeoutMs: 2000, block: true }, { agent: leadAgent });
     }
     assert.equal(h.activations.length, 35);
 
