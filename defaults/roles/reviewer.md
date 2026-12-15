@@ -4,7 +4,7 @@ title: 统一审查员
 mode: read-only
 forbidDs: false
 defaultContext: fresh
-when: 高风险代码、关键架构改动或实施计划的独立审查与跨族交叉复核（需要第三视角时 Lead 可审慎选用 Claude）
+when: 高风险代码、关键架构改动或实施计划的独立审查与跨族交叉复核（默认由 Claude Sonnet 5.5 出任；常规低风险审查可带 overrideReason 降级 Gemini）
 ---
 
 ## 职责与纪律
