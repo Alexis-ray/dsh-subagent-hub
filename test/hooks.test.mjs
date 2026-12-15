@@ -180,3 +180,47 @@ test('M4 L2 degrades smoothly to L1 soft when SubagentManager.materialize is ren
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('M4 L2 intersects deny list with ctx.tools.definitions() so DSH tools.restrict() never rejects unknown tools', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-l2-filter-'));
+  try {
+    const h = createHooksHarness({ dshHome: tmp, withManager: true });
+    const knownGlobalTools = new Set(['read', 'glob', 'grep', 'edit', 'write', 'pwsh']);
+    const origGet = h.ctx.get.bind(h.ctx);
+    h.ctx.get = (key) => {
+      if (key === 'tools') {
+        const svc = origGet('tools');
+        return {
+          ...svc,
+          definitions: () => [...knownGlobalTools].map((name) => ({ name })),
+        };
+      }
+      return origGet(key);
+    };
+
+    const origMat = h.subagentsSvc.manager.materialize;
+    h.subagentsSvc.manager.materialize = async (spec) => {
+      const deny = spec?.composition?.toolFilter?.deny ?? [];
+      const unknown = deny.filter((name) => !knownGlobalTools.has(name));
+      if (unknown.length > 0) {
+        throw new Error(`tools.restrict() names unknown global tools: ${unknown.join(', ')}`);
+      }
+      return origMat(spec);
+    };
+
+    const dispose = await apply(h.ctx, { dshHome: tmp });
+    const leadAgent = { id: 'lead-0', session: { header: { delegationDepth: 0 } }, options: {} };
+    const dsRes = await h.tools.get('spawn_subagent').execute({
+      role: 'explorer',
+      task: 'Search code on Windows',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      name: 'exp-win',
+    }, { agent: leadAgent });
+
+    assert.equal(dsRes.enforcement, 'hard');
+    assert.deepEqual(h.materializedSpecs[0].composition.toolFilter.deny.sort(), ['edit', 'pwsh', 'write']);
+    dispose();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

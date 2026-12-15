@@ -21,11 +21,13 @@ DSH 统一角色子代理编排中心（适配 `DSH NEXT 2.0.24-next` / `@deepse
    - `stop_subagent` 立即取消后续兜底；`wait_subagent` 在 `handing_off` 期间透明等待接力收敛。
 4. **Lead-only 5 工具 & 设置页 UI**：
    - 指挥工具：`spawn_subagent`、`list_subagents`、`send_subagent`、`wait_subagent`、`stop_subagent`（仅根 Lead 可见）；
+   - 自动向根 Lead 注入派工引导提示词（`subagent-hub:lead-guidance`），子代理不注入递归派工提示；
    - 设置页 **「子代理编排」** 分栏：角色默认模型/策略编辑（热生效）、全局跨池 Fallback 与双禁区面板、子代理实时模型监视器与手动改模。
 5. **M4 分层约束 & 动态模型目录**：
-   - L2 硬只读（`toolFilter` + `sandboxMode`）仅作用于 API provider（如 `opencode-go`），完整保留 `antigravity` 原生能力；
+   - L2 硬只读（`toolFilter` + `sandboxMode`）仅作用于 API provider（如 `opencode-go`），完整保留 `antigravity` 原生能力；`toolFilter.deny` 与当前已注册工具取交集，避免被 DSH 拒绝未知工具；
    - L3 `agent/request` 瀑布流守门兜底拦截任何伪造的双禁区子代理请求；
    - 动态融合 `ctx.llm` 与 `~/.dsh/agy-link/model-catalog.json` 实时发现新模型（静态 `KNOWN_MODEL_CATALOG` 仅作离线兜底）。
+6. **数量限制**：仅保留并发上限（`maxConcurrentTotal: 4`、`maxConcurrentAntigravity: 2`）；不限制累计成员总数与历史记录条数（旧配置残留的 `limits.maxMembers` 会被平滑忽略）。
 
 ## 本地挂载与一键回滚（Desktop Profile）
 

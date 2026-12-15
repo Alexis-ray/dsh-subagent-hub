@@ -296,3 +296,66 @@ test('Cross-pool bounded Handoff Fallback: Claude->Gemini->ds max 2 switches, te
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('No cumulative maxMembers cap (>32 sequential spawns succeed), while concurrency limits remain enforced', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-rt3-'));
+  try {
+    const activeDefs = [];
+    let holdOpen = false;
+    const startImpl = (spec) => {
+      const def = deferred();
+      spec._deferred = def;
+      if (holdOpen) {
+        activeDefs.push(def);
+      } else {
+        def.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'ok' }] });
+      }
+      return {
+        childId: spec.childId,
+        name: spec.name,
+        result: def.promise,
+        dispose: async () => {},
+      };
+    };
+
+    const h = createMemoryHarness({ dshHome: tmp, startImpl });
+    const dispose = await apply(h.ctx, { dshHome: tmp });
+    const leadAgent = { id: 'lead-1', session: { header: { delegationDepth: 0 } }, options: {} };
+    const spawnTool = h.registeredTools.get('spawn_subagent').def;
+    const waitTool = h.registeredTools.get('wait_subagent').def;
+
+    // 1. Spawn 35 sequential members (> legacy 32 cap) without hitting MAX_MEMBERS_REACHED
+    for (let i = 1; i <= 35; i += 1) {
+      const res = await spawnTool.execute({
+        role: 'explorer',
+        task: `Sequential task #${i}`,
+        model: 'opencode-go/deepseek-v4.1-flash',
+      }, { agent: leadAgent });
+      await waitTool.execute({ names: [res.name], timeoutMs: 2000 }, { agent: leadAgent });
+    }
+    assert.equal(h.activations.length, 35);
+
+    // 2. Concurrency caps remain enforced: maxConcurrentAntigravity=2, maxConcurrentTotal=4
+    holdOpen = true;
+    await spawnTool.execute({ role: 'explorer', task: 'agy-1', model: 'antigravity/gemini-4-hydrogen' }, { agent: leadAgent });
+    await spawnTool.execute({ role: 'explorer', task: 'agy-2', model: 'antigravity/gemini-4-hydrogen' }, { agent: leadAgent });
+    await assert.rejects(
+      () => spawnTool.execute({ role: 'explorer', task: 'agy-3', model: 'antigravity/gemini-4-hydrogen' }, { agent: leadAgent }),
+      /Concurrent Antigravity subagent limit reached \(2\)/,
+    );
+
+    await spawnTool.execute({ role: 'explorer', task: 'ds-1', model: 'opencode-go/deepseek-v4.1-flash' }, { agent: leadAgent });
+    await spawnTool.execute({ role: 'explorer', task: 'ds-2', model: 'opencode-go/deepseek-v4.1-flash' }, { agent: leadAgent });
+    await assert.rejects(
+      () => spawnTool.execute({ role: 'explorer', task: 'ds-3', model: 'opencode-go/deepseek-v4.1-flash' }, { agent: leadAgent }),
+      /Concurrent subagent limit reached \(4\)/,
+    );
+
+    for (const d of activeDefs) {
+      d.resolve({ stopReason: 'completed', output: [] });
+    }
+    dispose();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

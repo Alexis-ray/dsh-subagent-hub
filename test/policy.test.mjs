@@ -35,7 +35,24 @@ test('DEFAULT_CONFIG has 6 roles with null defaultModel and enforces allowlist/b
   assert.equal(DEFAULT_CONFIG.roles.writer.forbidDs, true);
   assert.deepEqual(DEFAULT_CONFIG.allowedProviders, ['opencode-go', 'antigravity']);
   assert.deepEqual(DEFAULT_CONFIG.forbiddenProviders, ['deepseek-official', 'lacanien-gpt']);
+  assert.deepEqual(DEFAULT_CONFIG.limits, { maxConcurrentTotal: 4, maxConcurrentAntigravity: 2 });
   assert.ok(validateConfig(cloneDefaultConfig()));
+
+  // Legacy maxMembers in old configs is ignored without error and stripped from normalized limits
+  const legacyCfg = cloneDefaultConfig();
+  legacyCfg.limits.maxMembers = 999;
+  const normalizedLegacy = validateConfig(legacyCfg);
+  assert.deepEqual(normalizedLegacy.limits, { maxConcurrentTotal: 4, maxConcurrentAntigravity: 2 });
+  assert.equal('maxMembers' in normalizedLegacy.limits, false);
+
+  // Concurrency bounds remain enforced
+  const badTotal = cloneDefaultConfig();
+  badTotal.limits.maxConcurrentTotal = 0;
+  assert.throws(() => validateConfig(badTotal), (e) => e.code === 'INVALID_CONFIG');
+
+  const badAgy = cloneDefaultConfig();
+  badAgy.limits.maxConcurrentAntigravity = 17;
+  assert.throws(() => validateConfig(badAgy), (e) => e.code === 'INVALID_CONFIG');
 });
 
 test('quotaPoolOf and isOrchestratorModel classify providers and orchestrator variants accurately', () => {
