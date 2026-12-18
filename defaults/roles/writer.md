@@ -4,7 +4,7 @@ title: 统一撰写员
 mode: write
 forbidDs: true
 defaultContext: fresh
-when: README、技术文档、操作指南、报告、公告与中文文案撰写润色（纯文本编写，硬禁 ds，至少使用 antigravity/gemini-4-hydrogen）
+when: README、技术文档、操作指南、报告、公告与中文文案撰写润色（纯文本编写，硬禁 ds；默认 antigravity/gemini-4-hydrogen，高质量长文/复杂综合改写才带 overrideReason 升 neon）
 ---
 
 ## 职责与纪律
