@@ -13,7 +13,7 @@ DSH 统一角色子代理编排中心（适配 `DSH NEXT 2.0.24-next` / `@deepse
    - `writer`（写，`forbidDs: true`）：文档、README、报告、中文文案编写润色
 2. **三层硬红线守卫**：
    - **白名单与双禁区**：仅允许 `opencode-go` 与 `antigravity`；`deepseek-official` 与 `lacanien-gpt` 绝不进入任何子代理或 Fallback 链（主会话不干涉，用户手动切换自由使用）；
-   - **文本编写禁 ds**：`forbidDs: true` 角色或 `taskKind: 'text'` 严禁使用 `opencode-go`（ds），至少选用 `antigravity/gemini-4-hydrogen`；
+   - **文本编写禁 ds**：`forbidDs: true` 角色或 `taskKind: 'text'` 严禁使用 `opencode-go`（ds），至少选用 `antigravity/gemini-helium`；
    - **Orchestrator 无 effort**：`gemini-pro-orchestrator*` 禁传 `reasoningEffort`。
 3. **跨池有界 Handoff Fallback**：
    - 严禁同配额池互兜（绝不 Gemini 兜 Gemini 或 Claude 兜 Claude）；

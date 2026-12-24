@@ -68,6 +68,11 @@ test('buildLeadGuidance emits complete Lead orchestration guidance without musta
   assert.ok(text.includes('lacanien-gpt'));
   assert.ok(text.includes('dsh-tools-*'));
   assert.ok(text.includes('保留 Antigravity 原生能力'));
+  assert.ok(text.includes('antigravity/gemini-helium'));
+  assert.ok(text.includes('`writer` 默认 `antigravity/gemini-helium`（high）'));
+  assert.ok(text.includes('overrideReason'));
+  assert.ok(text.includes('antigravity/gemini-4-neon'));
+  assert.ok(text.includes('`helium` 不可替代 `neon`'));
   assert.equal(/\{\{|\}\}/.test(text), false, 'must not contain raw mustache braces');
   assert.equal(sanitizePromptTemplateText('a {{x}} b'), 'a { {x} } b');
 });
@@ -98,6 +103,8 @@ test('installLeadGuidanceHook injects systemPrompt section only for Lead and ski
     assert.ok(leadSections[0].text.includes('spawn_subagent'));
     assert.ok(leadSections[0].text.includes('architect'));
     assert.ok(leadSections[0].text.includes('writer'));
+    assert.ok(leadSections[0].text.includes('antigravity/gemini-helium'));
+    assert.ok(leadSections[0].text.includes('overrideReason'));
     assert.equal(/\{\{|\}\}/.test(leadSections[0].text), false);
 
     // Subagent (delegationDepth = 1) must NOT receive Lead delegation guidance

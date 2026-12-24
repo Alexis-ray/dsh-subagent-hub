@@ -9,6 +9,7 @@ import {
 } from '../lib/config.js';
 import {
   isOrchestratorModel,
+  KNOWN_MODEL_CATALOG,
   loadAgyCatalogModels,
   PolicyError,
   quotaPoolOf,
@@ -57,6 +58,7 @@ test('DEFAULT_CONFIG has 6 roles with null defaultModel and enforces allowlist/b
 
 test('quotaPoolOf and isOrchestratorModel classify providers and orchestrator variants accurately', () => {
   assert.equal(quotaPoolOf('opencode-go', 'deepseek-v4.1-flash'), 'deepseek');
+  assert.equal(quotaPoolOf('antigravity', 'gemini-helium'), 'gemini');
   assert.equal(quotaPoolOf('antigravity', 'gemini-4-neon'), 'gemini');
   assert.equal(quotaPoolOf('antigravity', 'gemini-pro-orchestrator-neon'), 'gemini');
   assert.equal(quotaPoolOf('antigravity', 'claude-opus-5-5'), 'claude');
@@ -65,7 +67,25 @@ test('quotaPoolOf and isOrchestratorModel classify providers and orchestrator va
   assert.equal(isOrchestratorModel('gemini-pro-orchestrator'), true);
   assert.equal(isOrchestratorModel('gemini-pro-orchestrator-neon'), true);
   assert.equal(isOrchestratorModel('gemini-pro-orchestrator-argon'), true);
+  assert.equal(isOrchestratorModel('gemini-helium'), false);
   assert.equal(isOrchestratorModel('gemini-4-neon'), false);
+});
+
+test('KNOWN_MODEL_CATALOG prioritizes antigravity/gemini-helium ahead of legacy gemini-4-hydrogen', () => {
+  const heliumIdx = KNOWN_MODEL_CATALOG.findIndex((m) => m.full === 'antigravity/gemini-helium');
+  const hydrogenIdx = KNOWN_MODEL_CATALOG.findIndex((m) => m.full === 'antigravity/gemini-4-hydrogen');
+  assert.ok(heliumIdx >= 0, 'antigravity/gemini-helium must exist in KNOWN_MODEL_CATALOG');
+  assert.ok(hydrogenIdx >= 0, 'antigravity/gemini-4-hydrogen must be preserved for compatibility');
+  assert.ok(heliumIdx < hydrogenIdx, 'gemini-helium must precede gemini-4-hydrogen in KNOWN_MODEL_CATALOG');
+
+  const helium = KNOWN_MODEL_CATALOG[heliumIdx];
+  assert.equal(helium.provider, 'antigravity');
+  assert.equal(helium.model, 'gemini-helium');
+  assert.equal(helium.displayName, 'Gemini Helium');
+  assert.equal(helium.pool, 'gemini');
+  assert.deepEqual(helium.efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.equal(helium.defaultEffort, 'high');
+  assert.equal(helium.orchestrator, false);
 });
 
 test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool fallback, and orchestrator effort ban', async () => {
@@ -105,7 +125,9 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
       request: { model: 'opencode-go/deepseek-v4.1-flash' },
       config,
     }),
-    (err) => err instanceof PolicyError && err.code === 'DS_FORBIDDEN_FOR_TEXT',
+    (err) => err instanceof PolicyError
+      && err.code === 'DS_FORBIDDEN_FOR_TEXT'
+      && err.message.includes('use at least antigravity/gemini-helium'),
   );
 
   await assert.rejects(
@@ -114,10 +136,24 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
       request: { model: 'opencode-go/deepseek-v4.1-flash', taskKind: 'text' },
       config,
     }),
-    (err) => err instanceof PolicyError && err.code === 'DS_FORBIDDEN_FOR_TEXT',
+    (err) => err instanceof PolicyError
+      && err.code === 'DS_FORBIDDEN_FOR_TEXT'
+      && err.message.includes('use at least antigravity/gemini-helium'),
   );
 
-  // Writer starting on Gemini -> empty fallbackChain [] (0 switches)
+  // Writer starting on Gemini Helium -> allowed, empty fallbackChain [] (0 switches)
+  const writerHelium = await resolveSpawnPolicy({
+    role: writerRole,
+    request: { model: 'antigravity/gemini-helium', effort: 'high' },
+    config,
+  });
+  assert.equal(writerHelium.fullModel, 'antigravity/gemini-helium');
+  assert.equal(writerHelium.pool, 'gemini');
+  assert.equal(writerHelium.effort, 'high');
+  assert.equal(writerHelium.forbidDs, true);
+  assert.deepEqual(writerHelium.fallbackChain, []);
+
+  // Writer starting on legacy Gemini 4 Hydrogen -> still allowed for compatibility, empty fallbackChain []
   const writerGemini = await resolveSpawnPolicy({
     role: writerRole,
     request: { model: 'antigravity/gemini-4-hydrogen', effort: 'medium' },
@@ -147,6 +183,18 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
   ]);
 
   // 3. Same-pool fallback hard rejection
+  await assert.rejects(
+    () => resolveSpawnPolicy({
+      role: implementerRole,
+      request: {
+        model: 'antigravity/gemini-4-neon',
+        fallbackChain: ['antigravity/gemini-helium'],
+      },
+      config,
+    }),
+    (err) => err instanceof PolicyError && err.code === 'SAME_POOL_FALLBACK',
+  );
+
   await assert.rejects(
     () => resolveSpawnPolicy({
       role: implementerRole,
