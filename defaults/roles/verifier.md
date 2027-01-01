@@ -4,7 +4,7 @@ title: 统一验收员
 mode: read-only
 forbidDs: false
 defaultContext: fresh
-when: 实现后独立跑测试/构建/核对 diff，或删文件/改配置/迁移等高风险操作前后的安全核查（只出证据与判定，不改业务代码）
+when: 实现后独立跑测试/构建/核对 diff，或删文件/改配置/迁移等高风险操作前后的安全核查（默认 opencode-go/deepseek-v4.1-flash @ max，只出证据与判定，不改业务代码）
 ---
 
 ## 职责与纪律

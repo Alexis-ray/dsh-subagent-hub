@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { apply, PolicyError, READ_ONLY_DENIED_TOOLS } from '../lib/index.js';
+import { apply, getRegisteredToolNames, PolicyError, READ_ONLY_DENIED_TOOLS } from '../lib/index.js';
 
 function createHooksHarness({ dshHome, withManager = true }) {
   const listeners = new Map();
@@ -99,6 +99,7 @@ test('M4 L2 enforces hard read-only on opencode-go only, preserves antigravity n
       role: 'explorer',
       task: 'Inspect screenshots',
       model: 'antigravity/gemini-4-hydrogen',
+      overrideReason: 'inspect screenshots',
       name: 'exp-agy',
     }, { agent: leadAgent });
 
@@ -219,6 +220,110 @@ test('M4 L2 intersects deny list with ctx.tools.definitions() so DSH tools.restr
 
     assert.equal(dsRes.enforcement, 'hard');
     assert.deepEqual(h.materializedSpecs[0].composition.toolFilter.deny.sort(), ['edit', 'pwsh', 'write']);
+    dispose();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('getRegisteredToolNames prioritizes dsh-tools@0.4.0-rc.2 getAll(), visible(), and names() before legacy definitions()/view()', () => {
+  const fromGetAll = getRegisteredToolNames({
+    get: (k) => (k === 'tools' ? { getAll: () => [{ name: 'read' }, { name: 'edit' }, { name: 'pwsh' }] } : undefined),
+  });
+  assert.deepEqual([...fromGetAll].sort(), ['edit', 'pwsh', 'read']);
+
+  const fromVisible = getRegisteredToolNames({
+    get: (k) => (k === 'tools' ? {
+      getAll: () => { throw new Error('no root'); },
+      visible: () => new Map([['read', {}], ['write', {}]]),
+    } : undefined),
+  });
+  assert.deepEqual([...fromVisible].sort(), ['read', 'write']);
+
+  const fromNames = getRegisteredToolNames({
+    get: (k) => (k === 'tools' ? {
+      names: () => ({ restrictable: new Set(['read']), known: new Set(['read', 'apply_patch']) }),
+    } : undefined),
+  });
+  assert.deepEqual([...fromNames].sort(), ['apply_patch', 'read']);
+
+  const fromLegacyView = getRegisteredToolNames({
+    get: (k) => (k === 'tools' ? { view: () => ({ visible: new Map([['bash', {}]]) }) } : undefined),
+  });
+  assert.deepEqual([...fromLegacyView], ['bash']);
+});
+
+test('L3 hook listens to DSH 0.4.0-rc.2 agent/error ({ agent, turn, step, error }) and triggers cross-pool fallback', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'dsh-hub-agent-err-'));
+  try {
+    const listeners = new Map();
+    const tools = new Map();
+    const activations = [];
+
+    const ctx = {
+      logger: { info() {}, warn() {}, error() {} },
+      on(event, fn) {
+        const list = listeners.get(event) ?? [];
+        list.push(fn);
+        listeners.set(event, list);
+        return () => {
+          const idx = list.indexOf(fn);
+          if (idx >= 0) list.splice(idx, 1);
+        };
+      },
+      emit(event, payload) {
+        for (const fn of [...(listeners.get(event) ?? [])]) {
+          fn(payload);
+        }
+      },
+      effect(fn) { return fn(); },
+      get(key) {
+        if (key === 'webServer') return { register: () => () => {} };
+        if (key === 'tools') return { register: (d) => { tools.set(d.name, d); return () => {}; } };
+        if (key === 'llm') return { resolveCallConfig: async (c) => c };
+        if (key === 'subagents') {
+          return {
+            async startActivation(spec) {
+              activations.push(spec);
+              const model = spec.agentOptions?.model;
+              const result = new Promise((resolve) => {
+                setTimeout(() => {
+                  if (model === 'gemini-4-neon') {
+                    const err = new Error('429 Too Many Requests');
+                    err.code = 'RATE_LIMIT';
+                    ctx.emit('agent/error', { agent: { id: spec.childId }, turn: 1, step: 1, error: err });
+                    resolve({ stopReason: 'error', diagnostic: 'upstream failure', output: [] });
+                  } else {
+                    resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Recovered via agent/error' }] });
+                  }
+                }, 15);
+              });
+              return { childId: spec.childId, name: spec.name, result, dispose: async () => {} };
+            },
+          };
+        }
+        return undefined;
+      },
+    };
+
+    const dispose = await apply(ctx, { dshHome: tmp });
+    const leadAgent = { id: 'lead-0', session: { header: { delegationDepth: 0 } }, options: {} };
+
+    await tools.get('spawn_subagent').execute({
+      role: 'implementer',
+      task: 'Test 0.4.0-rc.2 agent/error handoff',
+      model: 'antigravity/gemini-4-neon',
+      effort: 'high',
+      name: 'err-v4',
+    }, { agent: leadAgent });
+
+    const waited = await tools.get('wait_subagent').execute({ names: ['err-v4'], block: true, timeoutMs: 5000 }, { agent: leadAgent });
+    assert.equal(waited.members[0].status, 'completed');
+    assert.equal(waited.members[0].currentModel, 'opencode-go/deepseek-v4.1-flash');
+    assert.equal(waited.members[0].routeHistory.length, 1);
+    assert.equal(waited.members[0].routeHistory[0].reason, 'RATE_LIMIT');
+    assert.equal(waited.members[0].outputText, 'Recovered via agent/error');
+
     dispose();
   } finally {
     rmSync(tmp, { recursive: true, force: true });

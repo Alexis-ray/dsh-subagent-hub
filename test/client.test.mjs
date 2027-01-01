@@ -160,6 +160,25 @@ test('lib/client.js registers settings.section and settings.section.icon and ren
   assert.match(rendered, /impl-1/);
   assert.match(rendered, /QUOTA/);
 
+  // Empty textFallbacks.claude state must show "+ 添加跨池兜底" button
+  seededState.config.textFallbacks.claude = [];
+  stateIdx = 0;
+  mode = 'populated';
+  const emptyTree = sectionReg.comp({});
+  const findButtons = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const item of node) findButtons(item, out);
+      return out;
+    }
+    if (node.type === 'button') out.push(node);
+    if (node.children) findButtons(node.children, out);
+    return out;
+  };
+  const addButtons = findButtons(emptyTree).filter((b) => b.children.includes('+ 添加跨池兜底'));
+  // Both defaultFallbacks.claude (length 1 < 2) and textFallbacks.claude (length 0) render "+ 添加跨池兜底"
+  assert.equal(addButtons.length, 2);
+
   dispose();
   for (const fn of cleanups) fn();
   assert.equal(sectionReg.opts._disposed, true);

@@ -24,16 +24,53 @@ const writerRole = { id: 'writer', mode: 'write', forbidDs: true, valid: true };
 const implementerRole = { id: 'implementer', mode: 'write', forbidDs: false, valid: true };
 const brokenRole = { id: 'broken', mode: 'read-only', forbidDs: false, valid: false, errors: ['bad yaml'] };
 
-test('DEFAULT_CONFIG has 6 roles with null defaultModel and enforces allowlist/banlist', () => {
+test('DEFAULT_CONFIG has 6 roles with v0.5.0 quota-disciplined defaults and enforces allowlist/banlist', () => {
   const roleIds = Object.keys(DEFAULT_CONFIG.roles);
   assert.deepEqual(roleIds, ['explorer', 'implementer', 'verifier', 'reviewer', 'architect', 'writer']);
-  for (const id of roleIds) {
-    assert.equal(DEFAULT_CONFIG.roles[id].defaultModel, null);
-    assert.equal(DEFAULT_CONFIG.roles[id].defaultEffort, null);
-    assert.equal(DEFAULT_CONFIG.roles[id].selectionPolicy, 'lead-preferred');
-  }
-  assert.equal(DEFAULT_CONFIG.roles.architect.forbidDs, true);
-  assert.equal(DEFAULT_CONFIG.roles.writer.forbidDs, true);
+
+  assert.deepEqual(DEFAULT_CONFIG.roles.explorer, {
+    defaultModel: 'opencode-go/deepseek-v4.1-flash',
+    defaultEffort: 'max',
+    selectionPolicy: 'role-default-fallback',
+    forbidDs: false,
+    fallbackChain: null,
+  });
+  assert.deepEqual(DEFAULT_CONFIG.roles.verifier, {
+    defaultModel: 'opencode-go/deepseek-v4.1-flash',
+    defaultEffort: 'max',
+    selectionPolicy: 'role-default-fallback',
+    forbidDs: false,
+    fallbackChain: null,
+  });
+  assert.deepEqual(DEFAULT_CONFIG.roles.reviewer, {
+    defaultModel: 'antigravity/gemini-4-neon',
+    defaultEffort: 'high',
+    selectionPolicy: 'role-default-fallback',
+    forbidDs: false,
+    fallbackChain: null,
+  });
+  assert.deepEqual(DEFAULT_CONFIG.roles.writer, {
+    defaultModel: 'antigravity/gemini-helium',
+    defaultEffort: 'high',
+    selectionPolicy: 'role-default-fallback',
+    forbidDs: true,
+    fallbackChain: null,
+  });
+  assert.deepEqual(DEFAULT_CONFIG.roles.implementer, {
+    defaultModel: null,
+    defaultEffort: null,
+    selectionPolicy: 'lead-preferred',
+    forbidDs: false,
+    fallbackChain: null,
+  });
+  assert.deepEqual(DEFAULT_CONFIG.roles.architect, {
+    defaultModel: null,
+    defaultEffort: null,
+    selectionPolicy: 'lead-preferred',
+    forbidDs: true,
+    fallbackChain: null,
+  });
+
   assert.deepEqual(DEFAULT_CONFIG.allowedProviders, ['opencode-go', 'antigravity']);
   assert.deepEqual(DEFAULT_CONFIG.forbiddenProviders, ['deepseek-official', 'lacanien-gpt']);
   assert.deepEqual(DEFAULT_CONFIG.limits, { maxConcurrentTotal: 4, maxConcurrentAntigravity: 2 });
@@ -66,17 +103,22 @@ test('quotaPoolOf and isOrchestratorModel classify providers and orchestrator va
 
   assert.equal(isOrchestratorModel('gemini-pro-orchestrator'), true);
   assert.equal(isOrchestratorModel('gemini-pro-orchestrator-neon'), true);
-  assert.equal(isOrchestratorModel('gemini-pro-orchestrator-argon'), true);
+  assert.equal(isOrchestratorModel('gemini-pro-orchestrator-carbon'), true);
   assert.equal(isOrchestratorModel('gemini-helium'), false);
   assert.equal(isOrchestratorModel('gemini-4-neon'), false);
 });
 
-test('KNOWN_MODEL_CATALOG prioritizes antigravity/gemini-helium ahead of legacy gemini-4-hydrogen', () => {
+test('KNOWN_MODEL_CATALOG aligns orchestrator variants with dsh-agy-link (carbon replaces argon) and prioritizes gemini-helium ahead of legacy gemini-4-hydrogen', () => {
   const heliumIdx = KNOWN_MODEL_CATALOG.findIndex((m) => m.full === 'antigravity/gemini-helium');
   const hydrogenIdx = KNOWN_MODEL_CATALOG.findIndex((m) => m.full === 'antigravity/gemini-4-hydrogen');
   assert.ok(heliumIdx >= 0, 'antigravity/gemini-helium must exist in KNOWN_MODEL_CATALOG');
   assert.ok(hydrogenIdx >= 0, 'antigravity/gemini-4-hydrogen must be preserved for compatibility');
   assert.ok(heliumIdx < hydrogenIdx, 'gemini-helium must precede gemini-4-hydrogen in KNOWN_MODEL_CATALOG');
+
+  assert.equal(KNOWN_MODEL_CATALOG.some((m) => m.full === 'antigravity/gemini-pro-orchestrator-argon'), false);
+  assert.equal(KNOWN_MODEL_CATALOG.some((m) => m.full === 'antigravity/gemini-pro-orchestrator-carbon'), true);
+  assert.equal(KNOWN_MODEL_CATALOG.some((m) => m.full === 'antigravity/gemini-pro-orchestrator-neon'), true);
+  assert.equal(KNOWN_MODEL_CATALOG.some((m) => m.full === 'antigravity/gemini-pro-orchestrator'), true);
 
   const helium = KNOWN_MODEL_CATALOG[heliumIdx];
   assert.equal(helium.provider, 'antigravity');
@@ -122,7 +164,7 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
   await assert.rejects(
     () => resolveSpawnPolicy({
       role: writerRole,
-      request: { model: 'opencode-go/deepseek-v4.1-flash' },
+      request: { model: 'opencode-go/deepseek-v4.1-flash', overrideReason: 'test forbidDs' },
       config,
     }),
     (err) => err instanceof PolicyError
@@ -141,10 +183,10 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
       && err.message.includes('use at least antigravity/gemini-helium'),
   );
 
-  // Writer starting on Gemini Helium -> allowed, empty fallbackChain [] (0 switches)
+  // Writer defaults to Gemini Helium @ high with empty fallbackChain [] (0 switches)
   const writerHelium = await resolveSpawnPolicy({
     role: writerRole,
-    request: { model: 'antigravity/gemini-helium', effort: 'high' },
+    request: {},
     config,
   });
   assert.equal(writerHelium.fullModel, 'antigravity/gemini-helium');
@@ -153,23 +195,47 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
   assert.equal(writerHelium.forbidDs, true);
   assert.deepEqual(writerHelium.fallbackChain, []);
 
-  // Writer starting on legacy Gemini 4 Hydrogen -> still allowed for compatibility, empty fallbackChain []
+  // Writer starting on legacy Gemini 4 Hydrogen (via overrideReason) -> still allowed for compatibility, empty fallbackChain []
   const writerGemini = await resolveSpawnPolicy({
     role: writerRole,
-    request: { model: 'antigravity/gemini-4-hydrogen', effort: 'medium' },
+    request: { model: 'antigravity/gemini-4-hydrogen', effort: 'medium', overrideReason: 'legacy compat' },
     config,
   });
   assert.equal(writerGemini.fullModel, 'antigravity/gemini-4-hydrogen');
   assert.equal(writerGemini.forbidDs, true);
   assert.deepEqual(writerGemini.fallbackChain, []);
 
-  // Writer starting on Claude -> Gemini only (1 switch, never ds)
+  // Writer starting on Claude (via overrideReason) -> Gemini only (1 switch, never ds)
   const writerClaude = await resolveSpawnPolicy({
     role: writerRole,
-    request: { model: 'antigravity/claude-opus-5-5', effort: 'high' },
+    request: { model: 'antigravity/claude-opus-5-5', effort: 'high', overrideReason: 'high-stakes doc' },
     config,
   });
   assert.deepEqual(writerClaude.fallbackChain.map((c) => c.full), ['antigravity/gemini-4-neon']);
+
+  // v0.5.0 quota discipline: explorer & verifier default to ds without wasting neon; reviewer defaults to neon without wasting Claude
+  const explorerDefault = await resolveSpawnPolicy({
+    role: { id: 'explorer', mode: 'read-only', forbidDs: false, valid: true },
+    request: { model: 'antigravity/gemini-4-neon' }, // ignored without overrideReason
+    config,
+  });
+  assert.equal(explorerDefault.fullModel, 'opencode-go/deepseek-v4.1-flash');
+  assert.equal(explorerDefault.effort, 'max');
+
+  const explorerVision = await resolveSpawnPolicy({
+    role: { id: 'explorer', mode: 'read-only', forbidDs: false, valid: true },
+    request: { model: 'antigravity/gemini-helium', overrideReason: 'multimodal PDF screenshots' },
+    config,
+  });
+  assert.equal(explorerVision.fullModel, 'antigravity/gemini-helium');
+
+  const reviewerDefault = await resolveSpawnPolicy({
+    role: { id: 'reviewer', mode: 'read-only', forbidDs: false, valid: true },
+    request: { model: 'antigravity/claude-sonnet-5-5' }, // ignored without overrideReason
+    config,
+  });
+  assert.equal(reviewerDefault.fullModel, 'antigravity/gemini-4-neon');
+  assert.equal(reviewerDefault.effort, 'high');
 
   // Code starting on Claude -> Gemini -> ds (2 switches)
   const codeClaude = await resolveSpawnPolicy({

@@ -69,10 +69,14 @@ test('buildLeadGuidance emits complete Lead orchestration guidance without musta
   assert.ok(text.includes('dsh-tools-*'));
   assert.ok(text.includes('保留 Antigravity 原生能力'));
   assert.ok(text.includes('antigravity/gemini-helium'));
-  assert.ok(text.includes('`writer` 默认 `antigravity/gemini-helium`（high）'));
+  assert.ok(text.includes('`writer` 默认 `antigravity/gemini-helium`（high'));
+  assert.ok(text.includes('禁止浪费 neon'));
+  assert.ok(text.includes('严禁默认消耗 Claude'));
+  assert.ok(text.includes('`reviewer` 默认 `antigravity/gemini-4-neon`'));
   assert.ok(text.includes('overrideReason'));
   assert.ok(text.includes('antigravity/gemini-4-neon'));
   assert.ok(text.includes('`helium` 不可替代 `neon`'));
+  assert.equal(/\bworkflow\b/i.test(text), false, 'must not contain removed workflow references');
   assert.equal(/\{\{|\}\}/.test(text), false, 'must not contain raw mustache braces');
   assert.equal(sanitizePromptTemplateText('a {{x}} b'), 'a { {x} } b');
 });

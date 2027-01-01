@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import path from 'node:path';
 import process from 'node:process';
-import { readSessionRequestHeaders } from '../lib/handoff.js';
+import { findSessionLogFile, readSessionRequestHeaders } from '../lib/handoff.js';
 import { HARD_FORBIDDEN_PROVIDERS } from '../lib/policy.js';
 
 function parseArgs(argv) {
@@ -38,13 +39,23 @@ async function main() {
     return;
   }
 
-  const headers = await readSessionRequestHeaders({
-    childId: opts.session,
-    sessionFile: opts.file,
-    dshHome: opts.dshHome,
-  });
+  const resolvedFile = opts.file
+    ? path.resolve(opts.file)
+    : await findSessionLogFile(opts.session, { dshHome: opts.dshHome });
+
+  const format = resolvedFile && /\.(?:zstd|zst)$/i.test(resolvedFile) ? 'zstd' : 'jsonl';
+
+  const headers = resolvedFile
+    ? await readSessionRequestHeaders({
+      sessionFile: resolvedFile,
+      dshHome: opts.dshHome,
+    })
+    : [];
 
   const failures = [];
+  if (!resolvedFile) {
+    failures.push(`Session log file not found for "${opts.session}"`);
+  }
   if (headers.length === 0) {
     failures.push('No request/header events found in session log');
   }
@@ -69,12 +80,19 @@ async function main() {
   }
 
   const ok = failures.length === 0;
-  const report = { ok, requestCount: headers.length, headers, failures };
+  const report = {
+    ok,
+    sessionFile: resolvedFile ?? null,
+    format: resolvedFile ? format : null,
+    requestCount: headers.length,
+    headers,
+    failures,
+  };
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
-    console.log(`[e2e-verify] ok=${ok} requests=${headers.length}`);
+    console.log(`[e2e-verify] ok=${ok} format=${report.format ?? 'missing'} requests=${headers.length}${resolvedFile ? ` file=${resolvedFile}` : ''}`);
     for (const h of headers) {
       console.log(`  seq=${h.seq} provider=${h.provider} model=${h.model} effort=${h.reasoningEffort ?? 'none'}`);
     }

@@ -274,6 +274,7 @@ test('Cross-pool bounded Handoff Fallback: Claude->Gemini->ds max 2 switches, te
       role: 'writer',
       task: 'Write README section',
       model: 'antigravity/gemini-4-hydrogen',
+      overrideReason: 'test gemini text fallback',
       name: 'writer-gemini',
     }, { agent: leadAgent });
 
@@ -399,10 +400,10 @@ test('No cumulative maxMembers cap (>32 sequential spawns succeed), while concur
 
     // 2. Concurrency caps remain enforced: maxConcurrentAntigravity=2, maxConcurrentTotal=4
     holdOpen = true;
-    await spawnTool.execute({ role: 'explorer', task: 'agy-1', model: 'antigravity/gemini-4-hydrogen' }, { agent: leadAgent });
-    await spawnTool.execute({ role: 'explorer', task: 'agy-2', model: 'antigravity/gemini-4-hydrogen' }, { agent: leadAgent });
+    await spawnTool.execute({ role: 'explorer', task: 'agy-1', model: 'antigravity/gemini-4-hydrogen', overrideReason: 'vision' }, { agent: leadAgent });
+    await spawnTool.execute({ role: 'explorer', task: 'agy-2', model: 'antigravity/gemini-4-hydrogen', overrideReason: 'vision' }, { agent: leadAgent });
     await assert.rejects(
-      () => spawnTool.execute({ role: 'explorer', task: 'agy-3', model: 'antigravity/gemini-4-hydrogen' }, { agent: leadAgent }),
+      () => spawnTool.execute({ role: 'explorer', task: 'agy-3', model: 'antigravity/gemini-4-hydrogen', overrideReason: 'vision' }, { agent: leadAgent }),
       /Concurrent Antigravity subagent limit reached \(2\)/,
     );
 

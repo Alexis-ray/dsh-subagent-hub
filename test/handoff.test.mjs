@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import {
   extractHandoffSummary,
@@ -112,6 +115,24 @@ test('extractHandoffSummary and readSessionRequestHeaders decode multi-frame con
     assert.equal(handoff.summaryText.includes('PRIVATE_R1_THINKING'), false);
     assert.deepEqual(handoff.modifiedPaths, ['src/app.js']);
     assert.match(handoff.summaryText, /Wrote src\/app\.js cleanly/);
+
+    // Verify bin/e2e-verify.mjs CLI against session.v4.jsonl.zstd via --session and --dsh-home
+    const cliPath = fileURLToPath(new URL('../bin/e2e-verify.mjs', import.meta.url));
+    const stdout = execFileSync(process.execPath, [
+      cliPath,
+      '--session', 'child-zstd-1',
+      '--dsh-home', dshHome,
+      '--expect-provider', 'opencode-go',
+      '--expect-model', 'deepseek-v4.1-flash',
+      '--expect-effort', 'max',
+      '--json',
+    ], { encoding: 'utf8' });
+    const report = JSON.parse(stdout);
+    assert.equal(report.ok, true);
+    assert.equal(report.format, 'zstd');
+    assert.equal(report.requestCount, 1);
+    assert.equal(report.headers[0].provider, 'opencode-go');
+    assert.equal(report.headers[0].model, 'deepseek-v4.1-flash');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
