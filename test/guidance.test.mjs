@@ -71,8 +71,9 @@ test('buildLeadGuidance emits complete Lead orchestration guidance without musta
   assert.ok(text.includes('antigravity/gemini-helium'));
   assert.ok(text.includes('`writer` 默认 `antigravity/gemini-helium`（high'));
   assert.ok(text.includes('禁止浪费 neon'));
-  assert.ok(text.includes('严禁默认消耗 Claude'));
-  assert.ok(text.includes('`reviewer` 默认 `antigravity/gemini-4-neon`'));
+  assert.ok(text.includes('`reviewer` 默认 `antigravity/claude-sonnet-5-5`'));
+  assert.ok(text.includes('Claude 额度用尽时跨池自动降级'));
+  assert.ok(text.includes('普通低风险审查也可带 `overrideReason` 降级 `antigravity/gemini-4-neon`'));
   assert.ok(text.includes('overrideReason'));
   assert.ok(text.includes('antigravity/gemini-4-neon'));
   assert.ok(text.includes('`helium` 不可替代 `neon`'));

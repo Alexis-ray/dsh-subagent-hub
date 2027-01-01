@@ -4,11 +4,11 @@ DSH 统一角色子代理编排中心（适配 `DSH NEXT 2.0.32-next` / `@deepse
 
 ## 核心特性
 
-1. **6 个统一角色（严控 Neon 与极稀缺 Claude 额度的默认派工路由）**：
+1. **6 个统一角色（默认派工路由与额度纪律）**：
    - `explorer`（只读，默认 `opencode-go/deepseek-v4.1-flash` @ `max`，`role-default-fallback`）：代码检索、配置/日志巡检、文档查证、根因定位（禁止浪费 neon；仅多模态看图/PDF 读图才带 `overrideReason` 用 `antigravity/gemini-helium`）
    - `implementer`（写，`lead-preferred`）：代码实现、前端样式、重构、按计划逐步实施（Lead 按复杂度选模）
    - `verifier`（只读，默认 `opencode-go/deepseek-v4.1-flash` @ `max`，`role-default-fallback`）：独立测试/构建验收与高风险变更安检
-   - `reviewer`（只读，默认 `antigravity/gemini-4-neon` @ `high`，`role-default-fallback`）：高风险代码与方案独立审查（严禁默认消耗 Claude；仅极高风险/关键安全架构改动或用户明确要求跨族复核时才带 `overrideReason` 审慎动用 `claude-sonnet-5-5` / `claude-opus-5-5`）
+   - `reviewer`（只读，默认 `antigravity/claude-sonnet-5-5` @ `high`，`role-default-fallback`）：高风险代码、关键架构与方案独立审查（Claude 额度用尽时跨池自动降级/手动切换 `antigravity/gemini-4-neon`；普通低风险审查也可带 `overrideReason` 降级 `gemini-4-neon`；仅按需在高风险审查时调用）
    - `architect`（只读，`forbidDs: true`，`lead-preferred`）：复杂架构设计、需求分析与实施计划撰写
    - `writer`（写，`forbidDs: true`，默认 `antigravity/gemini-helium` @ `high`，`role-default-fallback`）：文档、README、报告、中文文案编写润色（仅高质量长文/复杂综合改写才带 `overrideReason` 升 `antigravity/gemini-4-neon`）
 2. **三层硬红线守卫**：

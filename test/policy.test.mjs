@@ -24,7 +24,7 @@ const writerRole = { id: 'writer', mode: 'write', forbidDs: true, valid: true };
 const implementerRole = { id: 'implementer', mode: 'write', forbidDs: false, valid: true };
 const brokenRole = { id: 'broken', mode: 'read-only', forbidDs: false, valid: false, errors: ['bad yaml'] };
 
-test('DEFAULT_CONFIG has 6 roles with v0.5.0 quota-disciplined defaults and enforces allowlist/banlist', () => {
+test('DEFAULT_CONFIG has 6 roles with v0.5.1 routing defaults and enforces allowlist/banlist', () => {
   const roleIds = Object.keys(DEFAULT_CONFIG.roles);
   assert.deepEqual(roleIds, ['explorer', 'implementer', 'verifier', 'reviewer', 'architect', 'writer']);
 
@@ -43,7 +43,7 @@ test('DEFAULT_CONFIG has 6 roles with v0.5.0 quota-disciplined defaults and enfo
     fallbackChain: null,
   });
   assert.deepEqual(DEFAULT_CONFIG.roles.reviewer, {
-    defaultModel: 'antigravity/gemini-4-neon',
+    defaultModel: 'antigravity/claude-sonnet-5-5',
     defaultEffort: 'high',
     selectionPolicy: 'role-default-fallback',
     forbidDs: false,
@@ -213,7 +213,7 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
   });
   assert.deepEqual(writerClaude.fallbackChain.map((c) => c.full), ['antigravity/gemini-4-neon']);
 
-  // v0.5.0 quota discipline: explorer & verifier default to ds without wasting neon; reviewer defaults to neon without wasting Claude
+  // v0.5.1 routing defaults: explorer & verifier default to ds without wasting neon; reviewer defaults to claude-sonnet-5-5 (high) and falls back to gemini-4-neon when Claude quota is exhausted
   const explorerDefault = await resolveSpawnPolicy({
     role: { id: 'explorer', mode: 'read-only', forbidDs: false, valid: true },
     request: { model: 'antigravity/gemini-4-neon' }, // ignored without overrideReason
@@ -231,11 +231,25 @@ test('resolveSpawnPolicy enforces double banlist, text-forbid-ds, no same-pool f
 
   const reviewerDefault = await resolveSpawnPolicy({
     role: { id: 'reviewer', mode: 'read-only', forbidDs: false, valid: true },
-    request: { model: 'antigravity/claude-sonnet-5-5' }, // ignored without overrideReason
+    request: { model: 'antigravity/gemini-4-neon' }, // ignored without overrideReason
     config,
   });
-  assert.equal(reviewerDefault.fullModel, 'antigravity/gemini-4-neon');
+  assert.equal(reviewerDefault.fullModel, 'antigravity/claude-sonnet-5-5');
   assert.equal(reviewerDefault.effort, 'high');
+  assert.deepEqual(reviewerDefault.fallbackChain.map((c) => c.full), [
+    'antigravity/gemini-4-neon',
+    'opencode-go/deepseek-v4.1-flash',
+  ]);
+
+  // Reviewer may downgrade to gemini-4-neon with overrideReason (low-risk review)
+  const reviewerGemini = await resolveSpawnPolicy({
+    role: { id: 'reviewer', mode: 'read-only', forbidDs: false, valid: true },
+    request: { model: 'antigravity/gemini-4-neon', overrideReason: 'low-risk review' },
+    config,
+  });
+  assert.equal(reviewerGemini.fullModel, 'antigravity/gemini-4-neon');
+  assert.equal(reviewerGemini.effort, 'high');
+  assert.deepEqual(reviewerGemini.fallbackChain.map((c) => c.full), ['opencode-go/deepseek-v4.1-flash']);
 
   // Code starting on Claude -> Gemini -> ds (2 switches)
   const codeClaude = await resolveSpawnPolicy({
